@@ -1,0 +1,34 @@
+{
+  "metadata": {
+    "device": "AE822FA0E5597LS0",
+    "project": "",
+    "external_clock_sources": [
+      {
+        "id": "OSC_HFXO",
+        "enabled": true,
+        "frequency": 38400000
+      },
+      {
+        "id": "OSC_LFXO",
+        "enabled": true,
+        "frequency": 32768
+      }
+    ]
+  },
+  "firewall": {
+    "firewall_components": [],
+    "region_stitching": false
+  },
+  "pinmux": [],
+  "clocks": {},
+  "miscellaneous": [
+    {
+      "id": "SHARED_MEM_CTRL",
+      "value": "0x80000000"
+    },
+    {
+      "id": "REG_ALIASING_CTRL",
+      "value": "0x00000001"
+    }
+  ]
+}
