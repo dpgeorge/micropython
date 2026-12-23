@@ -34,7 +34,16 @@
 #define static_assert(expr, msg)        typedef int static_assert_##__LINE__[(expr) ? 1 : -1]
 #endif
 
+// A board can set this to 0 to use SDIO.
+#ifndef CYW43_USE_SPI
 #define CYW43_USE_SPI                   (1)
+#endif
+
+// For SDIO, whether WLAN interrupts use the WL_HOST_WAKE pin (1) or the SDIO bus (0).
+#ifndef MICROPY_HW_CYW43_USE_WL_HOST_WAKE
+#define MICROPY_HW_CYW43_USE_WL_HOST_WAKE (0)
+#endif
+
 #define CYW43_ENABLE_BLUETOOTH_OVER_UART (1)
 #define CYW43_LWIP                      (1)
 #define CYW43_USE_STATS                 (0)
@@ -50,7 +59,15 @@
 
 #define CYW43_CLEAR_SDIO_INT            (1)
 
+// The WLAN interrupt is disabled when it fires, until the next cyw43_poll.  With SDIO it must be
+// enabled again here, otherwise nothing wakes the CPU when the chip is ready for more packets.
+#if CYW43_USE_SPI
 #define CYW43_SDPCM_SEND_COMMON_WAIT    __WFE()
+#elif MICROPY_HW_CYW43_USE_WL_HOST_WAKE
+#define CYW43_SDPCM_SEND_COMMON_WAIT    do { cyw43_post_poll_hook(); __WFE(); } while (0)
+#else
+#define CYW43_SDPCM_SEND_COMMON_WAIT    do { cyw43_sdio_set_irq(true); __WFE(); } while (0)
+#endif
 #define CYW43_DO_IOCTL_WAIT             // __WFE()
 
 #define cyw43_hal_uart_set_baudrate     mp_bluetooth_hci_uart_set_baudrate
@@ -58,7 +75,13 @@
 #define cyw43_hal_uart_readchar         mp_bluetooth_hci_uart_readchar
 
 #define CYW43_PIN_WL_REG_ON             pin_WL_REG_ON
+#if CYW43_USE_SPI
 #define CYW43_PIN_WL_IRQ                pin_WL_IRQ
+#elif MICROPY_HW_CYW43_USE_WL_HOST_WAKE
+#define CYW43_PIN_WL_HOST_WAKE          pin_WL_HOST_WAKE
+#else
+#define CYW43_PIN_WL_SDIO_1             pin_WL_SDIO_D1
+#endif
 
 #define CYW43_PIN_BT_REG_ON             pin_BT_REG_ON
 #define CYW43_PIN_BT_HOST_WAKE          pin_BT_HOST_WAKE
@@ -79,7 +102,8 @@ static inline void cyw43_hal_pin_config(mp_hal_pin_obj_t pin, uint32_t mode, uin
     }
 }
 static inline void cyw43_hal_pin_config_irq_falling(mp_hal_pin_obj_t pin, bool enable) {
-    // Only used for WL_IRQ which is low-level triggered: the cyw43 holds the line low while it has pending frames.
+    // Only used for WL_IRQ (SPI) and WL_HOST_WAKE (SDIO) which are low-level triggered: the cyw43 holds the line low
+    // while it has pending frames.
     if (enable) {
         gpio_interrupt_set_level_trigger(pin->gpio, pin->pin);
         gpio_interrupt_set_polarity_low(pin->gpio, pin->pin);
@@ -91,8 +115,10 @@ static inline void cyw43_hal_pin_config_irq_falling(mp_hal_pin_obj_t pin, bool e
     }
 }
 
+#if CYW43_USE_SPI || MICROPY_HW_CYW43_USE_WL_HOST_WAKE
 extern void cyw43_post_poll_hook(void);
 #define CYW43_POST_POLL_HOOK cyw43_post_poll_hook();
+#endif
 
 #define cyw43_bluetooth_controller_init mp_bluetooth_hci_controller_init
 #define cyw43_bluetooth_controller_deinit mp_bluetooth_hci_controller_deinit

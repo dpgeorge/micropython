@@ -27,6 +27,9 @@
 #if MICROPY_PY_NETWORK_CYW43
 
 #include "lib/cyw43-driver/src/cyw43.h"
+
+#if CYW43_USE_SPI
+
 #include "lib/cyw43-driver/src/cyw43_internal.h"
 #include "lib/cyw43-driver/src/cyw43_spi.h"
 
@@ -163,4 +166,6 @@ int cyw43_spi_transfer(cyw43_int_t *self, const uint8_t *tx, size_t tx_len, uint
     return 0;
 }
 
-#endif
+#endif // CYW43_USE_SPI
+
+#endif // MICROPY_PY_NETWORK_CYW43
