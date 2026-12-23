@@ -57,6 +57,19 @@ const ospi_flash_settings_t ospi_flash_settings[] = {
 const size_t ospi_flash_settings_len = 1;
 
 void board_early_init(void) {
+    #if MICROPY_PY_NETWORK_CYW43
+    // Select 1.8V signalling for the microSD socket before turning on its power, because
+    // the WLAN module's IO is 1.8V only.  Hold the module in reset until it's needed.
+    mp_hal_pin_output(pin_SD_VSEL);
+    mp_hal_pin_high(pin_SD_VSEL);
+    mp_hal_pin_output(pin_WL_REG_ON);
+    mp_hal_pin_low(pin_WL_REG_ON);
+    mp_hal_pin_output(pin_BT_REG_ON);
+    mp_hal_pin_low(pin_BT_REG_ON);
+    mp_hal_pin_output(pin_SD_POWER);
+    mp_hal_pin_high(pin_SD_POWER);
+    #endif
+
     /*
     // Set default off profile
     off_profile_t off_profile = {

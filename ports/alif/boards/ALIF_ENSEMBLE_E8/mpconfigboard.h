@@ -54,6 +54,27 @@
 #define MICROPY_HW_REPL_UART_TX                 (pin_P12_2)
 #define MICROPY_HW_REPL_UART_RX                 (pin_P12_1)
 
+// Murata Type 2FY (CYW55513) WLAN/BT config, only used if MICROPY_PY_NETWORK_CYW43 is enabled
+#define CYW43_USE_SPI                           (0)
+#define CYW43_CHIP_55500                        (1)
+#define MICROPY_HW_CYW43_USE_WL_HOST_WAKE       (0) // set to 1 if WL_HOST_WAKE is connected to P1_7
+#define CYW43_CHIPSET_FIRMWARE_INCLUDE_FILE     "lib/cyw43-driver/firmware/w55500A1_sdio_2fy_28_10_591_6_combined.h"
+#define CYW43_WIFI_NVRAM_INCLUDE_FILE           "lib/cyw43-driver/firmware/wifi_nvram_2fy.h"
+#define CYW43_BT_FIRMWARE_INCLUDE_FILE          "lib/cyw43-driver/firmware/cyw43_btfw_2fy_fcc.h"
+#define CYW43_BT_UART_BAUDRATE_DOWNLOAD_FIRMWARE (921600)
+
+// The M.2 adapter has 10uF on WL_REG_ON, and there's 10k in series to protect the level
+// translator, so WL_REG_ON changes slowly.  At least 80ms off and 120ms on is needed.
+#define CYW43_WL_REG_ON_OFF_MS                  (200)
+#define CYW43_WL_REG_ON_STARTUP_MS              (200)
+
+// Use larger lwIP buffers for better WiFi throughput
+#define MICROPY_HW_LWIP_LARGE_BUFFERS           (1)
+
+// Bluetooth config
+#define MICROPY_HW_BLE_UART_ID                  (0)
+#define MICROPY_HW_BLE_UART_BAUDRATE            (115200)
+
 // This is used for alif.Flash() and USB MSC.
 #define MICROPY_HW_FLASH_STORAGE_BASE_ADDR      (0)
 #define MICROPY_HW_FLASH_STORAGE_BYTES          (128 * 1024 * 1024)
