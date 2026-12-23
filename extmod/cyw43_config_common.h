@@ -33,6 +33,8 @@
 #include "py/runtime.h"
 #include "extmod/modnetwork.h"
 #include "lwip/apps/mdns.h"
+#include "lwip/apps/mdns_out.h"
+#include "lwip/timeouts.h"
 #include "pendsv.h"
 
 // This file is included at the top of port-specific cyw43_configport.h files,
@@ -115,10 +117,29 @@ static inline void cyw43_delay_ms(uint32_t ms) {
 #define CYW43_CB_TCPIP_INIT_EXTRA(self, itf) mdns_resp_add_netif(&self->netif[itf], mod_network_hostname_data)
 #endif
 
+static inline void cyw43_mdns_remove_netif(struct netif *netif) {
+    // mdns_resp_remove_netif() doesn't stop these timers, and their callbacks access state that it frees.
+    #if LWIP_IPV4
+    sys_untimeout(mdns_multicast_timeout_reset_ipv4, netif);
+    sys_untimeout(mdns_multicast_probe_timeout_reset_ipv4, netif);
+    sys_untimeout(mdns_multicast_timeout_25ttl_reset_ipv4, netif);
+    sys_untimeout(mdns_send_multicast_msg_delayed_ipv4, netif);
+    sys_untimeout(mdns_send_unicast_msg_delayed_ipv4, netif);
+    #endif
+    #if LWIP_IPV6
+    sys_untimeout(mdns_multicast_timeout_reset_ipv6, netif);
+    sys_untimeout(mdns_multicast_probe_timeout_reset_ipv6, netif);
+    sys_untimeout(mdns_multicast_timeout_25ttl_reset_ipv6, netif);
+    sys_untimeout(mdns_send_multicast_msg_delayed_ipv6, netif);
+    sys_untimeout(mdns_send_unicast_msg_delayed_ipv6, netif);
+    #endif
+    mdns_resp_remove_netif(netif);
+}
+
 // Hook for any additional TCP/IP deinitialization than needs to be done.
 // Called before the netif specified by `itf` is removed.
 #ifndef CYW43_CB_TCPIP_DEINIT_EXTRA
-#define CYW43_CB_TCPIP_DEINIT_EXTRA(self, itf) mdns_resp_remove_netif(&self->netif[itf])
+#define CYW43_CB_TCPIP_DEINIT_EXTRA(self, itf) cyw43_mdns_remove_netif(&self->netif[itf])
 #endif
 
 #endif
