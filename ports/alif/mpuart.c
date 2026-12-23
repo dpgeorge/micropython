@@ -28,6 +28,7 @@
 #include "py/runtime.h"
 #include "shared/runtime/softtimer.h"
 #include "mpuart.h"
+#include "pendsv.h"
 #include "sys_ctrl_uart.h"
 
 #define mp_container_of(ptr, structure, member) (void *)((uintptr_t)(ptr) - offsetof(structure, member))
@@ -45,6 +46,7 @@ typedef struct _uart_state_t {
     const uint8_t *tx_src;
     const uint8_t *tx_src_max;
     soft_timer_entry_t rx_idle_timer;
+    volatile bool rx_idle_restart;
     unsigned int irq_trigger;
     void (*irq_callback)(unsigned int uart_id, unsigned int trigger);
 } uart_state_t;
@@ -82,6 +84,26 @@ static void rx_idle_timer_callback(soft_timer_entry_t *self) {
     }
 }
 
+// Restart the RX idle timer of all UARTs that have received data.  This is scheduled by the
+// UART IRQ handler and executes at IRQ_PRI_PENDSV, because the UART IRQ has a higher priority
+// than that and so can't access the soft timer heap.
+static void rx_idle_restart_dispatch(void) {
+    for (size_t i = 0; i < UART_MAX; ++i) {
+        uart_state_t *state = &uart_state[i];
+        if (state->rx_idle_restart) {
+            state->rx_idle_restart = false;
+            // Wait for 2 characters worth of time before triggering the RXIDLE event.
+            soft_timer_reinsert(&state->rx_idle_timer, 2000 * state->bits_per_char / state->baudrate + 1);
+        }
+    }
+}
+
+// The UART's RX IRQ must be disabled when calling this.
+static void rx_idle_stop(uart_state_t *state) {
+    state->rx_idle_restart = false;
+    soft_timer_remove(&state->rx_idle_timer);
+}
+
 void mp_uart_init(unsigned int uart_id, uint32_t baudrate,
     UART_DATA_BITS data_bits, UART_PARITY parity, UART_STOP_BITS stop_bits,
     mp_hal_pin_obj_t tx, mp_hal_pin_obj_t rx, ringbuf_t *rx_ringbuf) {
@@ -109,6 +131,9 @@ void mp_uart_init(unsigned int uart_id, uint32_t baudrate,
     uart_set_tx_trigger(uart, UART_TX_FIFO_EMPTY);
     uart_set_rx_trigger(uart, UART_RX_FIFO_QUARTER_FULL);
 
+    // Stop the RX idle timer, it may still be active from a previous use of this UART.
+    rx_idle_stop(state);
+
     // Initialise the state.
     state->baudrate = baudrate;
     state->bits_per_char = CALCULATE_BITS_PER_CHAR(data_bits, parity, stop_bits);
@@ -117,14 +142,13 @@ void mp_uart_init(unsigned int uart_id, uint32_t baudrate,
     state->tx_src_max = NULL;
     state->irq_trigger = 0;
     state->irq_callback = NULL;
+    soft_timer_static_init(&state->rx_idle_timer, SOFT_TIMER_MODE_ONE_SHOT, 0, rx_idle_timer_callback);
 
     // Enable interrupts.
     NVIC_ClearPendingIRQ(uart_irqn[uart_id]);
     NVIC_SetPriority(uart_irqn[uart_id], IRQ_PRI_UART_REPL);
     NVIC_EnableIRQ(uart_irqn[uart_id]);
     uart_enable_rx_irq(uart);
-
-    soft_timer_static_init(&state->rx_idle_timer, SOFT_TIMER_MODE_ONE_SHOT, 0, rx_idle_timer_callback);
 }
 
 void mp_uart_deinit(unsigned int uart_id) {
@@ -132,6 +156,7 @@ void mp_uart_deinit(unsigned int uart_id) {
 
     uart_disable_rx_irq(uart);
     NVIC_DisableIRQ(uart_irqn[uart_id]);
+    rx_idle_stop(&uart_state[uart_id]);
 }
 
 void mp_uart_set_irq_callback(unsigned int uart_id, unsigned int trigger, void (*callback)(unsigned int uart_id, unsigned int trigger)) {
@@ -288,8 +313,9 @@ static void mp_uart_irq_handler(unsigned int uart_id) {
             }
 
             if (state->irq_trigger & MP_UART_IRQ_RXIDLE) {
-                // Wait for 2 characters worth of time before triggering the RXIDLE event.
-                soft_timer_reinsert(&state->rx_idle_timer, 2000 * state->bits_per_char / state->baudrate + 1);
+                // Restart the RX idle timer.
+                state->rx_idle_restart = true;
+                pendsv_schedule_dispatch(PENDSV_DISPATCH_UART, rx_idle_restart_dispatch);
             }
             break;
         }
