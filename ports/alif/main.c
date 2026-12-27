@@ -125,7 +125,12 @@ int main(void) {
         cyw43_init(&cyw43_state);
         uint8_t buf[8];
         memcpy(&buf[0], "ALIF", 4);
+        #if CYW43_USE_OTP_MAC
+        // The WLAN chip isn't powered on yet so its MAC isn't available, use a generated one instead.
+        mp_hal_get_mac_ascii(MP_HAL_MAC_WLAN1, 8, 4, (char *)&buf[4]);
+        #else
         mp_hal_get_mac_ascii(MP_HAL_MAC_WLAN0, 8, 4, (char *)&buf[4]);
+        #endif
         cyw43_wifi_ap_set_ssid(&cyw43_state, 8, buf);
         cyw43_wifi_ap_set_auth(&cyw43_state, CYW43_AUTH_WPA2_AES_PSK);
         cyw43_wifi_ap_set_password(&cyw43_state, 8, (const uint8_t *)"alif0123");

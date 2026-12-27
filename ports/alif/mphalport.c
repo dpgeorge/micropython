@@ -41,6 +41,10 @@
 #include "se_services.h"
 #include "system_tick.h"
 
+#if MICROPY_PY_NETWORK_CYW43
+#include "lib/cyw43-driver/src/cyw43.h"
+#endif
+
 #ifndef MICROPY_HW_STDIN_BUFFER_LEN
 #define MICROPY_HW_STDIN_BUFFER_LEN 512
 #endif
@@ -272,6 +276,13 @@ void mp_hal_generate_laa_mac(int idx, uint8_t buf[6]) {
 
 // A board can override this if needed
 MP_WEAK void mp_hal_get_mac(int idx, uint8_t buf[6]) {
+    #if MICROPY_PY_NETWORK_CYW43 && CYW43_USE_OTP_MAC
+    // The MAC comes from the WLAN chip, and is all zeros until the chip is first powered on.
+    if (idx == MP_HAL_MAC_WLAN0) {
+        memcpy(buf, cyw43_state.mac, 6);
+        return;
+    }
+    #endif
     mp_hal_generate_laa_mac(idx, buf);
 }
 
