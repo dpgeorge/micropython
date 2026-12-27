@@ -264,6 +264,64 @@ static void set_random_address(bool nrpa) {
     assert(rc == 0);
 }
 
+#if !MICROPY_BLUETOOTH_NIMBLE_BINDINGS_ONLY
+
+// For ble_hs_pvcy_our_irk, ble_hs_pvcy_set_our_irk
+#include "nimble/host/src/ble_hs_pvcy_priv.h"
+// For ble_gap_preempt, ble_gap_preempt_done
+#include "nimble/host/src/ble_hs_priv.h"
+
+// NimBLE keeps a copy of our IRK, and only sends it to the controller (by adding it to the
+// controller's resolving list) when the IRK changes.  That has two problems:
+// - The copy is never reset, so if the IRK is unchanged from a previous stack startup then
+//   it's not sent, even though the controller has been reset and no longer has it.  RPAs
+//   are then silently replaced by the identity address.
+// - Otherwise it's sent on every startup, even if it's not needed.  That's slow on some
+//   controllers, eg the CYW55500 takes about 1 second.
+//
+// So make NimBLE think that the IRK is unchanged at startup, and send it using
+// start_privacy() when it's first needed: to use RPAs, or to resolve the RPA of a peer.
+static bool privacy_started;
+
+static void set_our_irk(const uint8_t *irk) {
+    // There's no way to set NimBLE's copy without also sending it to the controller.
+    const uint8_t *our_irk;
+    ble_hs_pvcy_our_irk(&our_irk);
+    memcpy((uint8_t *)our_irk, irk, 16);
+}
+
+static void reset_privacy(void) {
+    // This must match the IRK that NimBLE unconditionally loads on startup.
+    // See https://github.com/apache/mynewt-nimble/issues/887
+    set_our_irk(ble_hs_pvcy_default_irk);
+    privacy_started = false;
+}
+
+static int start_privacy(void) {
+    if (privacy_started) {
+        return 0;
+    }
+
+    // Change NimBLE's copy of the IRK, so that setting it to its original value sends it.
+    const uint8_t *our_irk;
+    ble_hs_pvcy_our_irk(&our_irk);
+    uint8_t irk[16];
+    memcpy(irk, our_irk, 16);
+    irk[0] ^= 0xff;
+    set_our_irk(irk);
+    irk[0] ^= 0xff;
+
+    // The resolving list can't be changed while advertising, scanning or connecting.
+    ble_gap_preempt();
+    int rc = ble_hs_pvcy_set_our_irk(irk);
+    ble_gap_preempt_done();
+
+    privacy_started = rc == 0;
+    return rc;
+}
+
+#endif // !MICROPY_BLUETOOTH_NIMBLE_BINDINGS_ONLY
+
 #if MICROPY_PY_BLUETOOTH_ENABLE_PAIRING_BONDING
 // For ble_hs_pvcy_set_our_irk
 #include "nimble/host/src/ble_hs_pvcy_priv.h"
@@ -274,6 +332,50 @@ static void set_random_address(bool nrpa) {
 
 // Must be distinct to BLE_STORE_OBJ_TYPE_ in ble_store.h.
 #define SECRET_TYPE_OUR_IRK 10
+
+#if MICROPY_BLUETOOTH_NIMBLE_BINDINGS_ONLY
+
+static int apply_irk(const uint8_t *irk) {
+    return ble_hs_pvcy_set_our_irk(irk);
+}
+
+static int restore_peer_irks(void) {
+    // Loading an IRK will clear all peer IRKs, so reload them from the store.
+    return ble_hs_misc_restore_irks();
+}
+
+#else
+
+static int apply_irk(const uint8_t *irk) {
+    // This will be sent to the controller by start_privacy(), if it's needed.
+    set_our_irk(irk);
+    return 0;
+}
+
+static int find_peer_irk_cb(int obj_type, union ble_store_value *val, void *cookie) {
+    (void)obj_type;
+    if (val->sec.irk_present) {
+        *(bool *)cookie = true;
+        return 1; // Stop iterating.
+    }
+    return 0;
+}
+
+static int restore_peer_irks(void) {
+    bool have_peer_irk = false;
+    int rc = ble_store_iterate(BLE_STORE_OBJ_TYPE_PEER_SEC, find_peer_irk_cb, &have_peer_irk);
+    if (rc != 0 || !have_peer_irk) {
+        return rc;
+    }
+
+    rc = start_privacy();
+    if (rc != 0) {
+        return rc;
+    }
+    return ble_hs_misc_restore_irks();
+}
+
+#endif
 
 static int load_irk(void) {
     // NimBLE unconditionally loads a fixed IRK on startup.
@@ -289,7 +391,7 @@ static int load_irk(void) {
     size_t irk_len;
     if (mp_bluetooth_gap_on_get_secret(SECRET_TYPE_OUR_IRK, 0, key, sizeof(key), &irk, &irk_len) && irk_len == 16) {
         DEBUG_printf("load_irk: Applying IRK from store.\n");
-        rc = ble_hs_pvcy_set_our_irk(irk);
+        rc = apply_irk(irk);
         if (rc) {
             return rc;
         }
@@ -307,15 +409,13 @@ static int load_irk(void) {
             return 0;
         }
         DEBUG_printf("load_irk: Applying new IRK.\n");
-        rc = ble_hs_pvcy_set_our_irk(rand_irk);
+        rc = apply_irk(rand_irk);
         if (rc) {
             return rc;
         }
     }
 
-    // Loading an IRK will clear all peer IRKs, so reload them from the store.
-    rc = ble_hs_misc_restore_irks();
-    return rc;
+    return restore_peer_irks();
 }
 #endif
 
@@ -596,6 +696,10 @@ int mp_bluetooth_init(void) {
 
     nimble_reset_gatts_bss();
 
+    #if !MICROPY_BLUETOOTH_NIMBLE_BINDINGS_ONLY
+    reset_privacy();
+    #endif
+
     mp_bluetooth_nimble_ble_state = MP_BLUETOOTH_NIMBLE_BLE_STATE_STARTING;
 
     MP_STATE_PORT(bluetooth_nimble_root_pointers) = m_new0(mp_bluetooth_nimble_root_pointers_t, 1);
@@ -763,6 +867,15 @@ void mp_bluetooth_set_address_mode(uint8_t addr_mode) {
             nimble_address_mode = BLE_OWN_ADDR_RANDOM;
             break;
         case MP_BLUETOOTH_ADDRESS_MODE_RPA:
+            #if !MICROPY_BLUETOOTH_NIMBLE_BINDINGS_ONLY
+            // The controller needs our IRK to generate RPAs.
+            {
+                int rc = start_privacy();
+                if (rc != 0) {
+                    mp_raise_OSError(ble_hs_err_to_errno(rc));
+                }
+            }
+            #endif
             if (has_public_address()) {
                 nimble_address_mode = BLE_OWN_ADDR_RPA_PUBLIC_DEFAULT;
             } else {
@@ -1995,6 +2108,14 @@ static int ble_secret_store_write(int obj_type, const union ble_store_value *val
             }
 
             DEBUG_printf("ble_secret_store_write: wrote secret\n");
+
+            #if !MICROPY_BLUETOOTH_NIMBLE_BINDINGS_ONLY
+            if (obj_type == BLE_STORE_OBJ_TYPE_PEER_SEC && value_sec->irk_present) {
+                // NimBLE will now add this peer to the controller's resolving list, which
+                // first needs our IRK.  If this fails then so will adding the peer.
+                start_privacy();
+            }
+            #endif
 
             return 0;
         }
