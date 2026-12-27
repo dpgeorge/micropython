@@ -61,7 +61,7 @@
 #define CYW43_CHIPSET_FIRMWARE_INCLUDE_FILE     "lib/cyw43-driver/firmware/w55500A1_sdio_2fy_28_10_591_6_combined.h"
 #define CYW43_WIFI_NVRAM_INCLUDE_FILE           "lib/cyw43-driver/firmware/wifi_nvram_2fy.h"
 #define CYW43_BT_FIRMWARE_INCLUDE_FILE          "lib/cyw43-driver/firmware/cyw43_btfw_2fy_fcc.h"
-#define CYW43_BT_UART_BAUDRATE_DOWNLOAD_FIRMWARE (921600)
+#define CYW43_BT_UART_BAUDRATE_DOWNLOAD_FIRMWARE (3000000) // verified on this board, 4000000 does not work
 #define CYW43_USE_OTP_MAC                       (1) // the module has its own WLAN and BT addresses
 #define CYW43_USE_OTP_BDADDR                    (1)
 
