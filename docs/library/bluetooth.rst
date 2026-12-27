@@ -73,6 +73,12 @@ Configuration
       By default the interface mode will use a PUBLIC address if available, otherwise
       it will use a RANDOM address.
 
+      Using RPA hides the device's address when advertising, but not necessarily when
+      connecting to another device: unless it's bonded with that device, the
+      controller may use the PUBLIC (or RANDOM) address instead.  To connect to a
+      device without revealing this address use NRPA, which generates a new address
+      each time the mode is set.
+
     - ``'gap_name'``: Get/set the GAP device name used by service 0x1800,
       characteristic 0x2a00.  This can be set at any time and changed multiple
       times.
