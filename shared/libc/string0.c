@@ -29,6 +29,11 @@
 
 #define likely(x) __builtin_expect((x), 1)
 
+// Minimum length for memcpy to use word access when the pointers are not both aligned.
+// It must be at least 3, to be able to align the destination.
+#define UNALIGNED_WORD_COPY_MIN (16)
+
+// Note: memmove relies on this copying forwards, and working when dst < src and they overlap.
 void *memcpy(void *dst, const void *src, size_t n) {
     if (likely(!(((uintptr_t)dst) & 3) && !(((uintptr_t)src) & 3))) {
         // pointers aligned
@@ -52,10 +57,42 @@ void *memcpy(void *dst, const void *src, size_t n) {
             *((uint8_t *)d) = *((const uint8_t *)s);
         }
     } else {
-        // unaligned access, copy bytes
         uint8_t *d = dst;
         const uint8_t *s = src;
 
+        #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+        if (n >= UNALIGNED_WORD_COPY_MIN) {
+            // copy bytes until the destination is aligned
+            for (; (uintptr_t)d & 3; n--) {
+                *d++ = *s++;
+            }
+
+            // copy words, using only aligned access because some CPUs and some memory
+            // regions don't support unaligned access
+            uint32_t *dw = (uint32_t *)d;
+            size_t offset = (uintptr_t)s & 3;
+            const uint32_t *sw = (const uint32_t *)(s - offset);
+            if (offset == 0) {
+                for (size_t i = n >> 2; i; i--) {
+                    *dw++ = *sw++;
+                }
+            } else {
+                // each destination word is made from two adjacent source words
+                uint32_t shift = 8 * offset;
+                uint32_t w0 = *sw++;
+                for (size_t i = n >> 2; i; i--) {
+                    uint32_t w1 = *sw++;
+                    *dw++ = w0 >> shift | w1 << (32 - shift);
+                    w0 = w1;
+                }
+            }
+            d += n & ~3;
+            s += n & ~3;
+            n &= 3;
+        }
+        #endif
+
+        // copy remaining bytes
         for (; n; n--) {
             *d++ = *s++;
         }
