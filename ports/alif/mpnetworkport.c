@@ -34,6 +34,7 @@
 
 #if MICROPY_PY_NETWORK_CYW43
 #include "lib/cyw43-driver/src/cyw43.h"
+#include "pendsv.h"
 #endif
 
 #if MICROPY_PY_NETWORK_HALOW_MORSE_MICRO
@@ -78,6 +79,35 @@ static void mp_network_soft_timer_callback(soft_timer_entry_t *self) {
     }
     #endif
 }
+
+#if MICROPY_PY_NETWORK_CYW43
+// When cyw43_poll stops at CYW43_RX_BUDGET it leaves frames in the chip.  They're read when the
+// thread next waits for an event, which means it has consumed what it was given, or after
+// CYW43_RX_DEFER_MS at the latest, so a thread that never waits can't stop reception.
+#define CYW43_RX_DEFER_MS (1)
+static soft_timer_entry_t cyw43_rx_defer_timer;
+static bool cyw43_rx_defer_timer_pending;
+
+void cyw43_port_rx_resume(void) {
+    if (cyw43_poll && cyw43_state.rx_deferred) {
+        pendsv_schedule_dispatch(PENDSV_DISPATCH_CYW43, cyw43_poll);
+    }
+}
+
+static void cyw43_rx_defer_timer_callback(soft_timer_entry_t *self) {
+    cyw43_rx_defer_timer_pending = false;
+    cyw43_port_rx_resume();
+}
+
+// Called at the end of cyw43_poll if it left frames in the chip.
+void cyw43_port_rx_deferred(void) {
+    if (!cyw43_rx_defer_timer_pending) {
+        cyw43_rx_defer_timer_pending = true;
+        soft_timer_static_init(&cyw43_rx_defer_timer, SOFT_TIMER_MODE_ONE_SHOT, 0, cyw43_rx_defer_timer_callback);
+        soft_timer_insert(&cyw43_rx_defer_timer, CYW43_RX_DEFER_MS);
+    }
+}
+#endif
 
 #if MICROPY_PY_NETWORK_HALOW_MORSE_MICRO
 static void mp_halow_soft_timer_callback(soft_timer_entry_t *self) {

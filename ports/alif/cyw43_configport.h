@@ -64,7 +64,7 @@
 #if CYW43_USE_SPI
 #define CYW43_SDPCM_SEND_COMMON_WAIT    __WFE()
 #elif MICROPY_HW_CYW43_USE_WL_HOST_WAKE
-#define CYW43_SDPCM_SEND_COMMON_WAIT    do { cyw43_post_poll_hook(); __WFE(); } while (0)
+#define CYW43_SDPCM_SEND_COMMON_WAIT    do { cyw43_wl_host_wake_irq_enable(); __WFE(); } while (0)
 #else
 #define CYW43_SDPCM_SEND_COMMON_WAIT    do { cyw43_sdio_set_irq(true); __WFE(); } while (0)
 #endif
@@ -115,10 +115,18 @@ static inline void cyw43_hal_pin_config_irq_falling(mp_hal_pin_obj_t pin, bool e
     }
 }
 
-#if CYW43_USE_SPI || MICROPY_HW_CYW43_USE_WL_HOST_WAKE
+// With SDIO, read at most this many received data frames per cyw43_poll, then let the thread run
+// before reading more (see cyw43_port_rx_resume).  Without a limit, a flood of received frames
+// starves the thread, so it can't consume them and they're dropped after the work of reading
+// them.  With UDP at 100Mbit/s offered this raises what's received from 28 to 94Mbit/s.
+#if !CYW43_USE_SPI && !defined(CYW43_RX_BUDGET)
+#define CYW43_RX_BUDGET (2)
+#endif
+
+void cyw43_wl_host_wake_irq_enable(void);
+void cyw43_port_rx_deferred(void);
 extern void cyw43_post_poll_hook(void);
 #define CYW43_POST_POLL_HOOK cyw43_post_poll_hook();
-#endif
 
 #define cyw43_bluetooth_controller_init mp_bluetooth_hci_controller_init
 #define cyw43_bluetooth_controller_deinit mp_bluetooth_hci_controller_deinit

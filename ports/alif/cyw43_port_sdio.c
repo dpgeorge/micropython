@@ -94,8 +94,25 @@ void WL_HOST_WAKE_IRQ_HANDLER(void) {
 
 // Called by cyw43-driver at the end of every cyw43_poll (CYW43_POST_POLL_HOOK).
 void cyw43_post_poll_hook(void) {
+    if (cyw43_state.rx_deferred) {
+        // Frames were left in the chip: keep the interrupt masked until they're read.
+        cyw43_port_rx_deferred();
+        return;
+    }
+    cyw43_wl_host_wake_irq_enable();
+}
+
+void cyw43_wl_host_wake_irq_enable(void) {
     gpio_interrupt_eoi(pin_WL_HOST_WAKE->gpio, pin_WL_HOST_WAKE->pin);
     gpio_unmask_interrupt(pin_WL_HOST_WAKE->gpio, pin_WL_HOST_WAKE->pin);
+}
+#else
+// Called by cyw43-driver at the end of every cyw43_poll (CYW43_POST_POLL_HOOK).  cyw43-driver
+// leaves the SDIO card interrupt disabled if it left frames in the chip.
+void cyw43_post_poll_hook(void) {
+    if (cyw43_state.rx_deferred) {
+        cyw43_port_rx_deferred();
+    }
 }
 
 #endif

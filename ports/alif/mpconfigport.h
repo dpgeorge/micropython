@@ -177,6 +177,13 @@
 #define MICROPY_FATFS_MAX_SS                    (MICROPY_HW_FLASH_BLOCK_SIZE_BYTES)
 #endif
 
+#if MICROPY_PY_NETWORK_CYW43
+// Lets cyw43-driver read frames it left in the WLAN chip (see CYW43_RX_BUDGET) once the thread
+// has caught up enough to wait for an event.
+void cyw43_port_rx_resume(void);
+#define MICROPY_INTERNAL_EVENT_HOOK cyw43_port_rx_resume()
+#endif
+
 #ifndef MICROPY_BOARD_NETWORK_INTERFACES
 #define MICROPY_BOARD_NETWORK_INTERFACES
 #endif
