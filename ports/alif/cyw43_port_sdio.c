@@ -251,9 +251,34 @@ void cyw43_sdio_enable_high_speed_4bit(void) {
     sdio_set_clock(SDIO_CLOCK_DIV_50MHZ);
 }
 
+// Reading the time with mp_hal_ticks_us() is slow on this MCU: it reads the UTIMER with
+// interrupts disabled and does a 64-bit division, about 0.5us in all.  That's much slower than
+// polling a controller register, and the events waited for here usually arrive within a few
+// microseconds.  So these loops only read the time once every SDIO_POLLS_PER_TIME_CHECK polls.
+#define SDIO_POLLS_PER_TIME_CHECK (64)
+
+typedef struct _sdio_timeout_t {
+    uint32_t polls;
+    uint32_t start_us;
+} sdio_timeout_t;
+
+// Call once per poll.  The timeout is measured from the first time check, so it starts after
+// SDIO_POLLS_PER_TIME_CHECK polls, which is a few microseconds late.
+static inline bool sdio_timeout_expired(sdio_timeout_t *t, uint32_t timeout_us) {
+    if (++t->polls % SDIO_POLLS_PER_TIME_CHECK != 0) {
+        return false;
+    }
+    uint32_t now = mp_hal_ticks_us();
+    if (t->polls == SDIO_POLLS_PER_TIME_CHECK) {
+        t->start_us = now;
+        return false;
+    }
+    return now - t->start_us >= timeout_us;
+}
+
 // Wait for the given event and then clear it.
 static int sdio_wait_event(uint32_t event, uint32_t timeout_us) {
-    uint32_t start = mp_hal_ticks_us();
+    sdio_timeout_t timeout = { 0 };
     for (;;) {
         uint32_t status = SDMMC->SDMMC_NORMAL_INT_STAT_R;
         if (status & SDHC_INTR_ERR_Msk) {
@@ -264,7 +289,7 @@ static int sdio_wait_event(uint32_t event, uint32_t timeout_us) {
             SDMMC->SDMMC_NORMAL_INT_STAT_R = event;
             return 0;
         }
-        if (mp_hal_ticks_us() - start >= timeout_us) {
+        if (sdio_timeout_expired(&timeout, timeout_us)) {
             return -MP_ETIMEDOUT;
         }
     }
@@ -276,9 +301,9 @@ static int sdio_command(uint32_t cmd, uint32_t arg, uint32_t flags, uint32_t *re
     if (flags & SDIO_CMD_DATA_PRESENT) {
         inhibit |= SDHC_DAT_INHIBIT_Msk;
     }
-    uint32_t start = mp_hal_ticks_us();
+    sdio_timeout_t timeout = { 0 };
     while (SDMMC->SDMMC_PSTATE_REG & inhibit) {
-        if (mp_hal_ticks_us() - start >= SDIO_CMD_TIMEOUT_US) {
+        if (sdio_timeout_expired(&timeout, SDIO_CMD_TIMEOUT_US)) {
             return -MP_ETIMEDOUT;
         }
     }
