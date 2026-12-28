@@ -352,6 +352,38 @@ static mp_obj_t network_cyw43_ipconfig(size_t n_args, const mp_obj_t *args, mp_m
 }
 static MP_DEFINE_CONST_FUN_OBJ_KW(network_cyw43_ipconfig_obj, 1, network_cyw43_ipconfig);
 
+static inline uint32_t nw_get_le32(const uint8_t *buf) {
+    return buf[0] | buf[1] << 8 | buf[2] << 16 | buf[3] << 24;
+}
+
+static inline void nw_put_le32(uint8_t *buf, uint32_t x) {
+    buf[0] = x;
+    buf[1] = x >> 8;
+    buf[2] = x >> 16;
+    buf[3] = x >> 24;
+}
+
+// Ioctls not defined by the driver, in the same encoding as CYW43_IOCTL_GET_CHANNEL etc.
+#ifndef CYW43_IOCTL_GET_VERSION
+#define CYW43_IOCTL_GET_VERSION (0x02)
+#endif
+#ifndef CYW43_IOCTL_GET_RATE
+#define CYW43_IOCTL_GET_RATE (0x18)
+#endif
+
+// Return the channel width in MHz given by a chanspec, or 0 if it's not known.  The chanspec
+// layout depends on the firmware's IO type (from CYW43_IOCTL_GET_VERSION): 1 is the 802.11n
+// layout, otherwise it's the 802.11ac one.  An 80+80MHz channel is reported as 160MHz.
+static mp_int_t nw_chanspec_bandwidth_mhz(uint32_t io_type, uint32_t chanspec) {
+    if (io_type == 1) {
+        static const uint8_t d11n_bw[4] = { 0, 10, 20, 40 };
+        return d11n_bw[(chanspec >> 10) & 3];
+    } else {
+        static const uint8_t d11ac_bw[8] = { 5, 10, 20, 40, 80, 160, 160, 0 };
+        return d11ac_bw[(chanspec >> 11) & 7];
+    }
+}
+
 static mp_obj_t network_cyw43_status(size_t n_args, const mp_obj_t *args) {
     network_cyw43_obj_t *self = MP_OBJ_TO_PTR(args[0]);
     (void)self;
@@ -370,6 +402,22 @@ static mp_obj_t network_cyw43_status(size_t n_args, const mp_obj_t *args) {
             int32_t rssi;
             cyw43_wifi_get_rssi(self->cyw, &rssi);
             return mp_obj_new_int(rssi);
+        }
+        case MP_QSTR_txrate: {
+            // PHY rate of the last transmitted frame in kbit/s, or 0 if not connected.  The
+            // firmware gives it in units of 500kbit/s, and gives a rate even when not connected.
+            if (self->itf != CYW43_ITF_STA) {
+                mp_raise_ValueError(MP_ERROR_TEXT("STA required"));
+            }
+            if (cyw43_wifi_link_status(self->cyw, self->itf) != CYW43_LINK_JOIN) {
+                return MP_OBJ_NEW_SMALL_INT(0);
+            }
+            uint8_t buf[4];
+            int ret = cyw43_ioctl(self->cyw, CYW43_IOCTL_GET_RATE, 4, buf, self->itf);
+            if (ret != 0) {
+                mp_raise_OSError(-ret);
+            }
+            return mp_obj_new_int_from_uint(nw_get_le32(buf) * 500);
         }
         case MP_QSTR_stations: {
             // return list of connected stations
@@ -396,17 +444,6 @@ static mp_obj_t network_cyw43_status(size_t n_args, const mp_obj_t *args) {
 }
 static MP_DEFINE_CONST_FUN_OBJ_VAR_BETWEEN(network_cyw43_status_obj, 1, 2, network_cyw43_status);
 
-static inline uint32_t nw_get_le32(const uint8_t *buf) {
-    return buf[0] | buf[1] << 8 | buf[2] << 16 | buf[3] << 24;
-}
-
-static inline void nw_put_le32(uint8_t *buf, uint32_t x) {
-    buf[0] = x;
-    buf[1] = x >> 8;
-    buf[2] = x >> 16;
-    buf[3] = x >> 24;
-}
-
 static mp_obj_t network_cyw43_config(size_t n_args, const mp_obj_t *args, mp_map_t *kwargs) {
     network_cyw43_obj_t *self = MP_OBJ_TO_PTR(args[0]);
 
@@ -426,6 +463,20 @@ static mp_obj_t network_cyw43_config(size_t n_args, const mp_obj_t *args, mp_map
                 uint8_t buf[4];
                 cyw43_ioctl(self->cyw, CYW43_IOCTL_GET_CHANNEL, 4, buf, self->itf);
                 return MP_OBJ_NEW_SMALL_INT(nw_get_le32(buf));
+            }
+            case MP_QSTR_bandwidth: {
+                // Width of the current channel in MHz.
+                uint8_t buf[12];
+                int ret = cyw43_ioctl(self->cyw, CYW43_IOCTL_GET_VERSION, 4, buf, self->itf);
+                if (ret == 0) {
+                    uint32_t io_type = nw_get_le32(buf);
+                    memcpy(buf, "chanspec\x00\x00\x00\x00", 12);
+                    ret = cyw43_ioctl(self->cyw, CYW43_IOCTL_GET_VAR, 12, buf, self->itf);
+                    if (ret == 0) {
+                        return MP_OBJ_NEW_SMALL_INT(nw_chanspec_bandwidth_mhz(io_type, nw_get_le32(buf) & 0xffff));
+                    }
+                }
+                mp_raise_OSError(-ret);
             }
             case MP_QSTR_ssid:
             case MP_QSTR_essid: {
@@ -595,6 +646,12 @@ static const mp_rom_map_elem_t network_cyw43_locals_dict_table[] = {
     { MP_ROM_QSTR(MP_QSTR_PM_NONE), MP_ROM_INT(PM_NONE) },
     { MP_ROM_QSTR(MP_QSTR_PM_PERFORMANCE), MP_ROM_INT(PM_PERFORMANCE) },
     { MP_ROM_QSTR(MP_QSTR_PM_POWERSAVE), MP_ROM_INT(PM_POWERSAVE) },
+
+    // Values of config('bandwidth'), which is the channel width in MHz.
+    { MP_ROM_QSTR(MP_QSTR_BANDWIDTH_20), MP_ROM_INT(20) },
+    { MP_ROM_QSTR(MP_QSTR_BANDWIDTH_40), MP_ROM_INT(40) },
+    { MP_ROM_QSTR(MP_QSTR_BANDWIDTH_80), MP_ROM_INT(80) },
+    { MP_ROM_QSTR(MP_QSTR_BANDWIDTH_160), MP_ROM_INT(160) },
 };
 static MP_DEFINE_CONST_DICT(network_cyw43_locals_dict, network_cyw43_locals_dict_table);
 

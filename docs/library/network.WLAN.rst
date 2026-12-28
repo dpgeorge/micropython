@@ -99,6 +99,10 @@ Methods
     format varies depending on the port (this is available on all ports that support
     WiFi network interfaces, except for CC3200).
 
+    In STA mode on boards with a CYW43 WiFi chip, passing ``'txrate'`` returns the PHY
+    rate of the last transmitted frame in kbit/s (an integer), or 0 if not connected.
+    It changes as the WiFi chip adapts the rate to the link conditions.
+
     In AP mode, passing ``'stations'`` returns a list of connected WiFi stations
     (this is available on all ports that support WiFi network interfaces, except for
     CC3200).  The format of the station information entries varies across ports,
@@ -153,7 +157,7 @@ Methods
    txpower        Maximum transmit power in dBm (integer or float)
    pm             WiFi Power Management setting (see below for allowed values)
    protocol       (ESP32 Only.) WiFi Low level 802.11 protocol. See `WLAN.PROTOCOL_DEFAULT`.
-   bandwidth      (ESP32 Only.) WiFi channel bandwidth. See `WLAN.BANDWIDTH_20` and others.
+   bandwidth      (ESP32 and CYW43 only.) WiFi channel bandwidth. See `WLAN.BANDWIDTH_20` and others. On CYW43 this can only be queried, and gives the width of the current channel.
    =============  ===========
 
 CSI Methods (ESP32 only)
@@ -460,8 +464,9 @@ Constants
 ESP32 Protocol Constants
 ------------------------
 
-The following ESP32-only constants relate to the ``WLAN.config(protocol=...)``
-network interface parameter:
+The following constants relate to the ``WLAN.config(protocol=...)`` and
+``WLAN.config(bandwidth=...)`` network interface parameters.  They are ESP32-only,
+except for the ``BANDWIDTH_*`` constants which boards with a CYW43 WiFi chip also have:
 
 .. data:: WLAN.PROTOCOL_DEFAULT
 
@@ -502,6 +507,10 @@ network interface parameter:
 
       When in STA mode, bandwidth can only be changed when the adapter is not connected to a
       network.  In AP mode it can be changed at any time.
+
+      On boards with a CYW43 WiFi chip, ``WLAN.config('bandwidth')`` gives the width of the
+      current channel in MHz, and these constants (except ``BANDWIDTH_80_80``) are equal to
+      that width, for example ``BANDWIDTH_20`` is 20.  An 80+80MHz channel is reported as 160.
 
 .. _ESP-IDF Wi-Fi Protocols: https://docs.espressif.com/projects/esp-idf/en/stable/esp32/api-guides/wifi.html#wi-fi-protocol-mode
 .. _Espressif proprietary "long-range" mode:
