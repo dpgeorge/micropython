@@ -208,7 +208,13 @@ static void dhcp_server_process(void *arg, struct udp_pcb *upcb, struct pbuf *p,
     uint8_t *opt = (uint8_t *)&dhcp_msg.options;
     opt += 4; // assume magic cookie: 99, 130, 83, 99
 
-    switch (opt[2]) {
+    // The message type option can be anywhere in the options, not necessarily first.
+    uint8_t *msg_type = opt_find(opt, DHCP_OPT_MSG_TYPE);
+    if (msg_type == NULL || msg_type[1] < 1) {
+        goto ignore_request;
+    }
+
+    switch (msg_type[2]) {
         case DHCPDISCOVER: {
             int yi = DHCPS_MAX_IP;
             for (int i = 0; i < DHCPS_MAX_IP; ++i) {
