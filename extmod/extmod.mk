@@ -462,6 +462,7 @@ SRC_THIRDPARTY_C += $(addprefix $(CYW43_DIR)/src/,\
 	cyw43_ctrl.c \
 	cyw43_lwip.c \
 	cyw43_ll.c \
+	cyw43_sae.c \
 	cyw43_sdio.c \
 	cyw43_spi.c \
 	cyw43_stats.c \
