@@ -128,6 +128,17 @@ void cyw43_port_rx_deferred(void);
 extern void cyw43_post_poll_hook(void);
 #define CYW43_POST_POLL_HOOK cyw43_post_poll_hook();
 
+// The CYW55500 firmware leaves the WPA3 SAE exchange to the host, which does it with mbedTLS.
+#if CYW43_CHIP_55500 && MICROPY_SSL_MBEDTLS
+#define CYW43_ENABLE_SAE_HOST           (1)
+#define CYW43_SAE_SCHEDULE_WORK()       cyw43_port_sae_schedule_work()
+#define CYW43_SAE_SCHEDULE_WORK_AFTER_MS(ms) cyw43_port_sae_schedule_work_after_ms(ms)
+void cyw43_port_sae_schedule_work(void);
+void cyw43_port_sae_schedule_work_after_ms(uint32_t ms);
+void cyw43_port_sae_timer_tick(void);
+int cyw43_hal_random(void *ctx, unsigned char *buf, size_t len);
+#endif
+
 #define cyw43_bluetooth_controller_init mp_bluetooth_hci_controller_init
 #define cyw43_bluetooth_controller_deinit mp_bluetooth_hci_controller_deinit
 #define cyw43_bluetooth_controller_sleep_maybe mp_bluetooth_hci_controller_sleep_maybe

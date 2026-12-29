@@ -70,6 +70,9 @@ static void mp_network_soft_timer_callback(soft_timer_entry_t *self) {
     #endif
 
     #if MICROPY_PY_NETWORK_CYW43
+    #if CYW43_ENABLE_SAE_HOST
+    cyw43_port_sae_timer_tick();
+    #endif
     if (cyw43_poll) {
         if (cyw43_sleep != 0) {
             if (--cyw43_sleep == 0) {

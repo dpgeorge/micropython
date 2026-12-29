@@ -447,4 +447,66 @@ int cyw43_sdio_transfer_cmd53(uint32_t block_size, uint32_t arg, size_t len, uin
 
 #endif // !CYW43_USE_SPI
 
+#if CYW43_ENABLE_SAE_HOST
+
+#include <string.h>
+#include "py/runtime.h"
+#include "irq.h"
+#include "se_services.h"
+
+// The SAE work needs a few hundred milliseconds and allocates memory through mbedTLS, so it runs
+// from the scheduler, not from cyw43_poll (which runs at PendSV level).
+static mp_sched_node_t cyw43_sae_sched_node;
+
+static void cyw43_sae_sched_callback(mp_sched_node_t *node) {
+    if (__get_IPSR() != 0 || __get_BASEPRI() != 0) {
+        // Scheduled callbacks can run while the driver is part-way through something: from
+        // cyw43_delay_ms with the driver lock held, or from cyw43_poll at PendSV level when
+        // printing waits for USB.  Try again later, from plain thread context; the scheduler won't
+        // run this node again in the current pass.
+        mp_sched_schedule_node(node, cyw43_sae_sched_callback);
+        return;
+    }
+    cyw43_wifi_sae_process(&cyw43_state);
+}
+
+void cyw43_port_sae_schedule_work(void) {
+    mp_sched_schedule_node(&cyw43_sae_sched_node, cyw43_sae_sched_callback);
+}
+
+// The SAE timer is checked by the network tick, every LWIP_TICK_RATE_MS.
+static volatile bool cyw43_sae_timer_pending;
+static volatile uint32_t cyw43_sae_timer_expiry_ms;
+
+void cyw43_port_sae_schedule_work_after_ms(uint32_t ms) {
+    cyw43_sae_timer_expiry_ms = mp_hal_ticks_ms() + ms;
+    cyw43_sae_timer_pending = true;
+}
+
+// Called at PendSV level by the network tick.
+void cyw43_port_sae_timer_tick(void) {
+    if (cyw43_sae_timer_pending && (int32_t)(mp_hal_ticks_ms() - cyw43_sae_timer_expiry_ms) >= 0) {
+        cyw43_sae_timer_pending = false;
+        cyw43_port_sae_schedule_work();
+    }
+}
+
+int cyw43_hal_random(void *ctx, unsigned char *buf, size_t len) {
+    (void)ctx;
+    while (len > 0) {
+        uint64_t rnd = se_services_rand64();
+        if (rnd == 0) {
+            // se_services_rand64 returns 0 when the secure enclave can't give a random number.
+            return -1;
+        }
+        size_t n = len < sizeof(rnd) ? len : sizeof(rnd);
+        memcpy(buf, &rnd, n);
+        buf += n;
+        len -= n;
+    }
+    return 0;
+}
+
+#endif // CYW43_ENABLE_SAE_HOST
+
 #endif // MICROPY_PY_NETWORK_CYW43
